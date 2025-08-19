@@ -20,6 +20,8 @@ class QRApplication:
         self.qr_image = None
         self.camera_active = False
         self.cap = None
+        self.selected_logo = None  # Para la imagen seleccionada del QR
+        self.gallery_logo_images = []  # Lista de imágenes originales de la galería
         
         self.setup_ui()
         
@@ -141,8 +143,29 @@ class QRApplication:
                                    width=10, command=self.on_config_change)
         border_spinbox.pack(pady=(0, 10))
         
+        # Sección para logo/imagen
+        tk.Label(config_frame, text="Logo en QR:", bg='white', font=('Arial', 10, 'bold')).pack(pady=(15, 5))
+        
+        # Preview del logo seleccionado
+        self.logo_preview = tk.Label(config_frame, text="Sin logo", bg='#ecf0f1', 
+                                    width=15, height=6)
+        self.logo_preview.pack(pady=(0, 10))
+        
+        # Botones para manejo de logo
+        logo_buttons_frame = tk.Frame(config_frame, bg='white')
+        logo_buttons_frame.pack(pady=(0, 10))
+        
+        tk.Button(logo_buttons_frame, text="📁 Logo", command=self.select_logo_file,
+                 bg='#8e44ad', fg='white', font=('Arial', 8), padx=8, pady=2).pack(pady=2, fill='x')
+        
+        tk.Button(logo_buttons_frame, text="🖼️ Galería", command=self.select_from_gallery,
+                 bg='#e67e22', fg='white', font=('Arial', 8), padx=8, pady=2).pack(pady=2, fill='x')
+        
+        tk.Button(logo_buttons_frame, text="❌ Quitar", command=self.remove_logo,
+                 bg='#95a5a6', fg='white', font=('Arial', 8), padx=8, pady=2).pack(pady=2, fill='x')
+        
         tk.Button(config_frame, text="💾 Guardar QR", command=self.save_qr,
-                 bg='#27ae60', fg='white', font=('Arial', 10), padx=15, pady=5).pack(pady=20)
+                 bg='#27ae60', fg='white', font=('Arial', 10), padx=15, pady=5).pack(pady=2, fill='x')
         
         # Frame derecho para mostrar QR
         display_frame = tk.LabelFrame(qr_frame, text="QR Generado", bg='white', font=('Arial', 12, 'bold'))
@@ -321,7 +344,7 @@ class QRApplication:
             
             qr = qrcode.QRCode(
                 version=1,
-                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                error_correction=qrcode.constants.ERROR_CORRECT_H,  # Mayor corrección de errores para logos
                 box_size=box_size,
                 border=border,
             )
@@ -330,7 +353,11 @@ class QRApplication:
             qr.make(fit=True)
             
             # Crear imagen QR
-            qr_img = qr.make_image(fill_color="black", back_color="white")
+            qr_img = qr.make_image(fill_color="black", back_color="white").convert('RGB')
+            
+            # Agregar logo si está seleccionado
+            if self.selected_logo:
+                qr_img = self.add_logo_to_qr(qr_img)
             
             # Redimensionar para mostrar
             display_img = self.resize_image(qr_img, (300, 300))
@@ -343,6 +370,139 @@ class QRApplication:
         except Exception as e:
             self.qr_display_label.configure(image="", text=f"Error: {str(e)}")
             self.qr_display_label.image = None
+    
+    def add_logo_to_qr(self, qr_img):
+        """Agrega un logo al centro del código QR"""
+        try:
+            # Abrir y procesar logo
+            logo = Image.open(self.selected_logo)
+            
+            # Calcular tamaño del logo (aproximadamente 1/5 del QR)
+            qr_width, qr_height = qr_img.size
+            logo_size = min(qr_width, qr_height) // 5
+            
+            # Redimensionar logo manteniendo proporción
+            logo.thumbnail((logo_size, logo_size), Image.Resampling.LANCZOS)
+            
+            # Crear una versión con bordes redondeados (opcional)
+            logo = logo.convert("RGBA")
+            
+            # Calcular posición centrada
+            logo_pos = ((qr_width - logo.width) // 2, (qr_height - logo.height) // 2)
+            
+            # Crear una copia del QR para no modificar el original
+            qr_with_logo = qr_img.copy()
+            qr_with_logo.paste(logo, logo_pos, logo if logo.mode == 'RGBA' else None)
+            
+            return qr_with_logo
+            
+        except Exception as e:
+            print(f"Error al agregar logo: {e}")
+            return qr_img
+    
+    def select_logo_file(self):
+        """Seleccionar archivo de logo desde explorador"""
+        file_path = filedialog.askopenfilename(
+            title="Seleccionar logo para QR",
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.gif *.bmp"), ("Todos los archivos", "*.*")]
+        )
+        
+        if file_path:
+            self.selected_logo = file_path
+            self.update_logo_preview()
+            self.generate_qr()  # Regenerar QR con logo
+    
+    def select_from_gallery(self):
+        """Mostrar ventana para seleccionar imagen de la galería"""
+        if not self.gallery_logo_images:
+            messagebox.showinfo("Info", "No hay imágenes en la galería.\nAgrega imágenes en la pestaña Galería primero.")
+            return
+        
+        # Crear ventana de selección
+        gallery_window = tk.Toplevel(self.root)
+        gallery_window.title("Seleccionar imagen de galería")
+        gallery_window.geometry("400x500")
+        gallery_window.configure(bg='white')
+        
+        tk.Label(gallery_window, text="Selecciona una imagen para usar como logo:", 
+                bg='white', font=('Arial', 12, 'bold')).pack(pady=10)
+        
+        # Frame con scroll
+        canvas = tk.Canvas(gallery_window, bg='white')
+        scrollbar = tk.Scrollbar(gallery_window, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        frame = tk.Frame(canvas, bg='white')
+        canvas.create_window((0, 0), window=frame, anchor='nw')
+        
+        # Agregar imágenes
+        for i, img_path in enumerate(self.gallery_logo_images):
+            try:
+                img = Image.open(img_path)
+                img = self.resize_image(img, (120, 90))
+                photo = ImageTk.PhotoImage(img)
+                
+                img_frame = tk.Frame(frame, bg='white', relief='raised', borderwidth=1)
+                img_frame.pack(pady=5, padx=10, fill='x')
+                
+                img_label = tk.Label(img_frame, image=photo, bg='white')
+                img_label.image = photo
+                img_label.pack(side='left', padx=10, pady=5)
+                
+                info_frame = tk.Frame(img_frame, bg='white')
+                info_frame.pack(side='right', fill='both', expand=True, padx=10)
+                
+                filename = img_path.split('/')[-1]
+                tk.Label(info_frame, text=filename, bg='white', font=('Arial', 9), 
+                        wraplength=200).pack(anchor='w')
+                
+                select_btn = tk.Button(info_frame, text="✓ Seleccionar", 
+                                     command=lambda path=img_path, win=gallery_window: self.use_gallery_image_as_logo(path, win),
+                                     bg='#2ecc71', fg='white', font=('Arial', 9))
+                select_btn.pack(anchor='w', pady=5)
+                
+            except Exception as e:
+                print(f"Error cargando imagen {img_path}: {e}")
+        
+        canvas.pack(side='left', fill='both', expand=True, padx=10, pady=10)
+        scrollbar.pack(side='right', fill='y')
+        
+        frame.update_idletasks()
+        canvas.configure(scrollregion=canvas.bbox("all"))
+    
+    def use_gallery_image_as_logo(self, image_path, window=None):
+        """Usar imagen de galería como logo"""
+        self.selected_logo = image_path
+        self.update_logo_preview()
+        self.generate_qr()  # Regenerar QR con logo
+        
+        if window:
+            window.destroy()
+        
+        messagebox.showinfo("Éxito", "Logo aplicado al código QR")
+    
+    def remove_logo(self):
+        """Quitar logo del QR"""
+        self.selected_logo = None
+        self.update_logo_preview()
+        self.generate_qr()  # Regenerar QR sin logo
+    
+    def update_logo_preview(self):
+        """Actualizar preview del logo seleccionado"""
+        if self.selected_logo:
+            try:
+                img = Image.open(self.selected_logo)
+                img = self.resize_image(img, (60, 45))
+                photo = ImageTk.PhotoImage(img)
+                
+                self.logo_preview.configure(image=photo, text="")
+                self.logo_preview.image = photo
+            except Exception as e:
+                self.logo_preview.configure(image="", text="Error logo")
+                self.logo_preview.image = None
+        else:
+            self.logo_preview.configure(image="", text="Sin logo")
+            self.logo_preview.image = None
     
     def save_qr(self):
         if not self.qr_image:
@@ -374,21 +534,28 @@ class QRApplication:
                 image = self.resize_image(image, (200, 150))
                 photo = ImageTk.PhotoImage(image)
                 
-                # Crear frame para la imagen
-                img_frame = tk.Frame(self.gallery_frame_inner, relief='raised', borderwidth=2)
+                # Crear frame para la imagen con botón de selección
+                img_frame = tk.Frame(self.gallery_frame_inner, relief='raised', borderwidth=2, bg='white')
                 img_frame.pack(pady=10, padx=10, fill='x')
                 
                 # Etiqueta con la imagen
-                img_label = tk.Label(img_frame, image=photo)
+                img_label = tk.Label(img_frame, image=photo, cursor='hand2')
                 img_label.image = photo
                 img_label.pack(pady=5)
                 
                 # Nombre del archivo
                 filename = file_path.split('/')[-1]
-                name_label = tk.Label(img_frame, text=filename, font=('Arial', 9), wraplength=180)
+                name_label = tk.Label(img_frame, text=filename, font=('Arial', 9), wraplength=180, bg='white')
                 name_label.pack()
                 
+                # Botón para usar como logo
+                use_button = tk.Button(img_frame, text="📌 Usar como Logo", 
+                                     command=lambda path=file_path: self.use_gallery_image_as_logo(path),
+                                     bg='#3498db', fg='white', font=('Arial', 8), pady=2)
+                use_button.pack(pady=5)
+                
                 self.gallery_images.append(img_frame)
+                self.gallery_logo_images.append(file_path)  # Guardar path original
                 
                 # Actualizar scroll region
                 self.gallery_frame_inner.update_idletasks()
@@ -401,6 +568,7 @@ class QRApplication:
         for img_frame in self.gallery_images:
             img_frame.destroy()
         self.gallery_images.clear()
+        self.gallery_logo_images.clear()
         self.gallery_canvas.configure(scrollregion=self.gallery_canvas.bbox("all"))
     
     def resize_image(self, image, size):
